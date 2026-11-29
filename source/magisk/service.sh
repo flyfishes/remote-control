@@ -30,8 +30,19 @@ auto_unlock() {
     # 上滑打开 Bouncer（PIN 输入界面）；坐标适配 1080x2400
     input swipe 540 2000 540 800 300 >/dev/null 2>&1
     sleep 1
-    # 输入 PIN
+    # 分步检测①：滑动解锁/无 PIN 机器，上滑即解锁，不输 PIN
+    if ! is_locked; then
+      return 0
+    fi
+    # 输入 PIN 后先看是否自动提交
     input text "$UNLOCK_PIN" >/dev/null 2>&1
+    sleep 1
+    # 分步检测②：PIN 自动提交型 ROM
+    if ! is_locked; then
+      return 0
+    fi
+    # 分步检测③：需确认型 ROM（乐视等），补 ENTER 等同点"确定"
+    input keyevent 66 >/dev/null 2>&1
     sleep 2
     if ! is_locked; then
       return 0

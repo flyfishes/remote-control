@@ -81,9 +81,17 @@ auto_unlock() {
     Y1=$((H*3/4)); Y2=$((H*3/10))
     input swipe $((W/2)) $Y1 $((W/2)) $Y2 300 >/dev/null 2>&1
     sleep 1
+    # 分步检测①：滑动解锁/无 PIN 机器，上滑即解锁，不输 PIN
+    if ! is_locked; then log "unlocked by swipe at round $i (no PIN needed)"; return 0; fi
+    # 输入 PIN 后先看是否自动提交
     input text "$UNLOCK_PIN" >/dev/null 2>&1
+    sleep 1
+    # 分步检测②：PIN 自动提交型 ROM
+    if ! is_locked; then log "unlocked after PIN at round $i"; return 0; fi
+    # 分步检测③：需确认型 ROM（乐视等），补 ENTER 等同点"确定"
+    input keyevent 66 >/dev/null 2>&1
     sleep 2
-    if ! is_locked; then log "unlocked at round $i"; return 0; fi
+    if ! is_locked; then log "unlocked after ENTER at round $i"; return 0; fi
   done
   log "unlock failed after $UNLOCK_MAX rounds (service still starts)"
   return 1

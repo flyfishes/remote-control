@@ -231,7 +231,11 @@ object StatusModule {
     }
 
     /**
-     * 解锁锁屏：点亮 → 上滑出 PIN 键盘 → 输入 PIN，最多 rounds 轮。
+     * 解锁锁屏：点亮 → 上滑 →（若仍锁）输入 PIN →（若仍锁）补 ENTER，最多 rounds 轮。
+     * 分步检测：每一步后判断 isLocked，已解锁立即返回——
+     *   - 无锁屏/滑动解锁：上滑即开，不输 PIN；
+     *   - PIN 自动提交型：输完 PIN 即开；
+     *   - PIN 需确认型（如乐视 EUI）：输完 PIN 仍锁，补一次 ENTER(keyevent 66) 提交。
      * 坐标按当前屏幕尺寸实时计算（不再硬编码 1080x2400）。
      * @return Pair(是否仍锁定, 尝试轮数)
      */
@@ -247,11 +251,26 @@ object StatusModule {
             // 从屏幕下部上滑到中部，任意分辨率/纵横比都有效
             com.s20.remote.core.RootShell.exec(
                 "input swipe ${sw / 2} ${(sh * 0.83).toInt()} ${sw / 2} ${(sh * 0.33).toInt()} 300", 10000)
-            Thread.sleep(700)
-            com.s20.remote.core.RootShell.exec("input text $pin", 10000)
-            Thread.sleep(1800)
+            Thread.sleep(800)
+            // 分步检测①：滑动解锁/无 PIN 的机器，上滑即解锁，不输 PIN
             if (!isLocked()) {
-                Logger.i("Status", "unlocked after $i attempt(s)")
+                Logger.i("Status", "unlocked by swipe at attempt $i (no PIN needed)")
+                return false to i
+            }
+            if (pin.isEmpty()) continue
+            // 输入 PIN 后不立即认成功，先看是否自动提交
+            com.s20.remote.core.RootShell.exec("input text $pin", 10000)
+            Thread.sleep(1200)
+            // 分步检测②：PIN 自动提交型 ROM
+            if (!isLocked()) {
+                Logger.i("Status", "unlocked after PIN at attempt $i")
+                return false to i
+            }
+            // 分步检测③：需确认型 ROM（乐视等），补 ENTER 等同点"确定"
+            com.s20.remote.core.RootShell.exec("input keyevent 66", 8000)
+            Thread.sleep(1500)
+            if (!isLocked()) {
+                Logger.i("Status", "unlocked after ENTER at attempt $i")
                 return false to i
             }
         }
