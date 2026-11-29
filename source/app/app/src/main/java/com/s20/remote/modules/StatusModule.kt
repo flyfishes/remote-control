@@ -245,7 +245,9 @@ object StatusModule {
         while (i < rounds) {
             if (!isLocked()) return false to i
             i++
-            com.s20.remote.core.RootShell.exec("input keyevent 26", 8000)   // 点亮
+            // KEYCODE_WAKEUP(224) 幂等点亮：屏幕灭则点亮、已亮则不动。
+            // 不能用 26(POWER)——wakeUp() 已先点亮，再按 26 会熄屏，导致后续上滑/输 PIN 打在黑屏上
+            com.s20.remote.core.RootShell.exec("input keyevent 224", 8000)
             Thread.sleep(600)
             val (sw, sh) = screenSize()
             // 从屏幕下部上滑到中部，任意分辨率/纵横比都有效

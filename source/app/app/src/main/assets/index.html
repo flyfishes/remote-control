@@ -604,8 +604,8 @@ function wakeUp(){
   logLine('正在唤醒…');
   cmd('device.wakeUp',{}).then(r=>{
     const d=r.data||{};
+    // msg 内已含"尝试 N 次"，不再重复拼接
     let t='唤醒: '+(d.msg||'已下发');
-    if(d.attempts)t+='（尝试 '+d.attempts+' 次）';
     logLine(t,!!d.ok && d.locked!==true);
   }).catch(e=>logLine('唤醒失败: '+e.message,false));
 }
