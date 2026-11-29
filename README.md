@@ -37,7 +37,8 @@ s20-remote/
 │   │   ├── S20Remote-1.3.0.apk        # 通用 APK（S20 / X800 共用，签名一致）
 │   │   ├── S20Remote-1.3.0-x800.apk   # X800 验证包（= 最新 release，minSdk 23）
 │   │   ├── s20remote-magisk.zip       # S20 Magisk 模块（priv-app + 开机自启 + 三星热点 helper）
-│   │   └── x800-magisk.zip            # X800 Magisk 包（开机脚本 + AOSP 热点 helper dex）
+│   │   ├── x800-magisk.zip            # X800 Magisk 包（开机脚本 + AOSP 热点 helper dex）
+│   │   └── s20remote-magisk-universal.zip  # 通用开机模块（任意 Android 6-16 root 设备，双 helper）
 │   └── server/
 │       ├── relay-deploy/              # 可直接上传服务器的目录（含 install.sh、certs/）
 │       └── s20relay-deploy.zip        # 上述目录的压缩包
@@ -140,6 +141,28 @@ adb install -r deploy/app/S20Remote-1.3.0-x800.apk
 ```
 
 > 6.0 注意：WiFi 与热点互斥（开热点会断自身 WiFi）；系统 CA 过旧，DDNS 更新证书失败会自动降级重试；中转若用 wss 需配置 `relayInsecureTls=true`。
+
+### 方式 D：通用开机模块（任意 Android 6.0–16.0 root 设备）
+
+`deploy/app/s20remote-magisk-universal.zip` 是一个**与机型无关**的开机自启模块，适合三星 / 乐视 / 小米 / 华为及其它 AOSP ROM，API 23（Android 6.0）到 API 36（Android 16）通用：
+
+```bash
+# 1) 先装 APK（两种方式任选）
+adb install -r deploy/app/S20Remote-1.3.0.apk        # S20 / 高版本机型
+# 或 adb install -r deploy/app/S20Remote-1.3.0-x800.apk  # 低版本机型（minSdk 23，同一 APK 内容）
+
+# 2) Magisk「从本地安装」刷入 s20remote-magisk-universal.zip → 重启
+```
+
+模块内容与自动适配逻辑：
+- `service.sh`：开机脚本，按 `ro.build.version.sdk` 自动选择启动命令——**API 26+ 用 `am start-foreground-service`，API 23–25 用 `am startservice`**；
+- 配置读取 **DE 区优先、CE 区兜底**（`/data/user_de/0/...` → `/data/user/0/...` → `/data/data/...`），兼容 6.0 无 DE 区及升级未迁移的情况；
+- 服务存活判据用 `dumpsys activity services` + 端口双判据，避开乐视 EUI 上 `pidof` 忽略参数恒真的 ROM bug，端口从配置 `httpPort` 读取（默认 8999）；
+- 解锁用 `wm size` 动态取分辨率，锁屏检测 `dumpsys trust` + `dumpsys window` 双判据；未配置 PIN 或关闭解锁开关时自动跳过；
+- 同时内置两个热点 helper（三星 `s20apcfg.dex` + AOSP `s20letvh.dex`），App 侧按机型自动探测；
+- 诊断日志：`/data/local/tmp/s20remote-boot.log`（每次开机覆盖，含识别到的机型/SDK/命令/启动结果）。
+
+> 该模块**不含 APK**（避免与已装版本冲突），只负责开机自启与热点 helper；APK 单独安装。若某机型热点仍不可用，属该 ROM 隐藏 API 限制，其余功能不受影响。
 
 ### 首次配置
 
@@ -417,6 +440,11 @@ JAVA_HOME=<jdk17> ./gradlew assembleRelease --no-daemon
 - 修复 X800 专项问题：应用列表为空（EUI `pm list` NPE + `longVersionCode`）、DDNS 老 CA 证书失败、HTTPS TLSv1.3 不支持、截图 SELinux label、relay 配置热更新不生效；
 - DDNS：IPv4/IPv6 未变化自动跳过请求，Web 手动按钮 `force:true` 强制更新；
 - 部署包：`deploy/app/S20Remote-1.3.0-x800.apk`（minSdk 23）与 `deploy/app/x800-magisk.zip`。
+
+### 通用开机模块（2026-11-29）
+
+- 新增 `s20remote-magisk-universal.zip`：一套开机脚本覆盖 Android 6.0–16.0（API 23–36），按 SDK 自动选启动命令、DE/CE 双路径读配置、双判据检测服务；内置三星 + AOSP 两个热点 helper；
+- 源码 `source/magisk/service-universal.sh`，已用 mock 环境仿真验证 API 23/25/26/33/36 全部分支及 DE→CE 兜底。
 
 ### GitHub Actions 自动发布（2026-11-27）
 
