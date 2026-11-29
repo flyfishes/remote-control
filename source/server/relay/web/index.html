@@ -236,6 +236,7 @@ input[readonly]{opacity:.7;cursor:not-allowed}
     <div class="grid">
       <div><label>唤醒时自动解锁</label><select id="cfgUnlockEnabled"><option value="1">开启（锁屏则模拟 PIN 解锁）</option><option value="0">关闭（只点亮屏幕）</option></select></div>
       <div><label>锁屏 PIN</label><input id="cfgUnlockPin" type="password" placeholder="留空不修改"></div>
+      <div><label>清除 PIN</label><label style="display:flex;align-items:center;gap:6px"><input id="cfgClearPin" type="checkbox"> 勾选后保存 = 清空 PIN（手机已取消锁屏密码时用）</label></div>
     </div>
     <div class="small" style="margin-top:6px">
       解锁方式与开机脚本一致：点亮 → 上滑 → 输入 PIN，最多 3 轮。PIN 明文存于设备保护(DE)区，
@@ -900,7 +901,8 @@ function loadConfig(){cmd('config.get',{}).then(r=>{
   $('cfgStorageWarn').value=c.storageWarnGb??10;
   $('cfgUnlockEnabled').value=c.unlockEnabled?'1':'0';
   $('cfgUnlockPin').value='';
-  $('cfgUnlockPin').placeholder=c.unlockPinSet?'（已设置，留空不修改）':'未设置（默认 000000）';
+  $('cfgClearPin').checked=false;
+  $('cfgUnlockPin').placeholder=c.unlockPinSet?'（已设置，留空不修改；或勾选清除）':'未设置（如需设置请直接输入）';
   $('cfgArWifi').value=c.autoRestoreWifi?'1':'0';
   $('cfgArData').value=c.autoRestoreData?'1':'0';
   $('cfgArBt').value=c.autoRestoreBluetooth?'1':'0';
@@ -956,7 +958,7 @@ function saveConfig(){
     logEnabled:$('logFileSw').checked
   };
   if($('cfgDdnsPass').value)p.ddnsPass=$('cfgDdnsPass').value;
-  const up=$('cfgUnlockPin').value.trim(); if(up)p.unlockPin=up;
+  if($('cfgClearPin').checked) p.unlockPin=''; else { const up=$('cfgUnlockPin').value.trim(); if(up)p.unlockPin=up; }
   cmd('config.set',p).then(r=>{
     logLine('保存配置'+(r.data.needRestart?'（需重启服务生效）':''),true);
     if(r.data.pinSync){
@@ -966,6 +968,7 @@ function saveConfig(){
     out('cfgOut',r.data);
     $('cfgDdnsPass').value='';
     $('cfgUnlockPin').value='';
+    $('cfgClearPin').checked=false;
   });
 }
 // ====== 证书 ======

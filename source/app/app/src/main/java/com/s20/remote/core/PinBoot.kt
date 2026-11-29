@@ -14,13 +14,17 @@ object PinBoot {
     private const val TAG = "PinBoot"
 
     private val cands = listOf(
+        "/data/adb/modules/s20remote-universal/service.sh",
         "/data/adb/modules/s20remote/service.sh",
         "/data/adb/service.d/s20remote.sh"
     )
 
     fun sync(pin: String): JSONObject {
         val out = JSONObject()
-        if (!Regex("^\\d{4,16}$").matches(pin)) {
+        // 空 PIN = 清空：手机取消锁屏密码后，脚本也应停止输入旧 PIN。
+        // 注意：通用脚本还会从 DE 区读 unlockPin（XML 已由 Config 写空），这里再改脚本是双保险。
+        val clearing = pin.isEmpty()
+        if (!clearing && !Regex("^\\d{4,16}$").matches(pin)) {
             return out.put("ok", false).put("error", "PIN 必须为 4-16 位数字")
         }
         val done = JSONArray()
@@ -35,9 +39,10 @@ object PinBoot {
         if (done.length() == 0 && bad.length() == 0) {
             Logger.w(TAG, "boot script not found (magisk module missing?)")
             return out.put("ok", false).put("updated", done).put("failed", bad)
-                .put("error", "未找到开机脚本（/data/adb/modules/s20remote/service.sh）")
+                .put("error", "未找到开机脚本（/data/adb/modules/s20remote-universal/service.sh）")
         }
-        Logger.i(TAG, "pin synced: $done")
-        return out.put("ok", bad.length() == 0).put("updated", done).put("failed", bad)
+        Logger.i(TAG, "pin synced${if (clearing) " (cleared)" else ""}: $done")
+        return out.put("ok", bad.length() == 0).put("cleared", clearing)
+            .put("updated", done).put("failed", bad)
     }
 }

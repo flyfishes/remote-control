@@ -34,8 +34,8 @@ s20-remote/
 │   └── magisk/                # Magisk 模块（priv-app 安装 + 开机脚本 + 热点 helper）
 ├── deploy/                    # 部署产物（可直接拷贝到目标机）
 │   ├── app/
-│   │   ├── S20Remote-1.3.0.apk        # 通用 APK（S20 / X800 共用，签名一致）
-│   │   ├── S20Remote-1.3.0-x800.apk   # X800 验证包（= 最新 release，minSdk 23）
+│   │   ├── S20Remote-1.3.1.apk        # 通用 APK（S20 / X800 共用，签名一致）
+│   │   ├── S20Remote-1.3.1-x800.apk   # X800 包（= 最新 release，minSdk 23）
 │   │   ├── s20remote-magisk.zip       # S20 Magisk 模块（priv-app + 开机自启 + 三星热点 helper）
 │   │   ├── x800-magisk.zip            # X800 Magisk 包（开机脚本 + AOSP 热点 helper dex）
 │   │   └── s20remote-magisk-universal.zip  # 通用开机模块（任意 Android 6-16 root 设备，双 helper）
@@ -109,7 +109,7 @@ s20-remote/
 ### 方式 A：普通 APK（最小依赖，基础功能可用）
 
 ```bash
-adb install -r deploy/app/S20Remote-1.3.0.apk
+adb install -r deploy/app/S20Remote-1.3.1.apk
 # 或直接把 APK 拷到手机点击安装
 ```
 
@@ -133,7 +133,7 @@ X800 的 EUI 系统会拦截 `BOOT_COMPLETED` 广播，且无三星 `SemWifiMana
 
 ```bash
 # 1) 安装 APK（S20 / X800 通用，minSdk 23）
-adb install -r deploy/app/S20Remote-1.3.0-x800.apk
+adb install -r deploy/app/S20Remote-1.3.1-x800.apk
 
 # 2) Magisk App「从本地安装」刷入 x800-magisk.zip 并重启
 #    包含：service.sh（开机 root 拉服务，绕过 EUI 自启拦截）
@@ -148,8 +148,8 @@ adb install -r deploy/app/S20Remote-1.3.0-x800.apk
 
 ```bash
 # 1) 先装 APK（两种方式任选）
-adb install -r deploy/app/S20Remote-1.3.0.apk        # S20 / 高版本机型
-# 或 adb install -r deploy/app/S20Remote-1.3.0-x800.apk  # 低版本机型（minSdk 23，同一 APK 内容）
+adb install -r deploy/app/S20Remote-1.3.1.apk        # S20 / 高版本机型
+# 或 adb install -r deploy/app/S20Remote-1.3.1-x800.apk  # 低版本机型（minSdk 23，同一 APK 内容）
 
 # 2) Magisk「从本地安装」刷入 s20remote-magisk-universal.zip → 重启
 ```
@@ -367,7 +367,7 @@ SQLite（`relay/store.py`）：`device_state(device, last_seen, last_status…)`
 cd source/app
 chmod +x ./gradlew
 JAVA_HOME=<jdk17> ./gradlew assembleRelease --no-daemon
-# 产物：app/build/outputs/apk/release/app-release.apk（versionCode 19 / 1.3.0）
+# 产物：app/build/outputs/apk/release/app-release.apk（versionCode 20 / 1.3.1）
 ```
 
 - JDK 17 + Gradle 8.7（wrapper 自带）+ Android SDK 33 / build-tools 34.0.0；AGP 8.1.4 + Kotlin 1.9.22 + BouncyCastle（自签证书）
@@ -421,6 +421,14 @@ JAVA_HOME=<jdk17> ./gradlew assembleRelease --no-daemon
 | X800 开热点后自身 WiFi 断开 | Android 6.0 WiFi 与热点互斥，属系统限制，非程序 bug |
 
 ## 更新记录
+
+### v1.3.1（versionCode 20）
+
+- 修复手动唤醒解锁：App 侧 `unlockLocked()` 原用 `keyevent 26`（POWER），在已点亮屏幕上会二次熄屏，导致上滑/输 PIN 打在黑屏上、3 轮失败。改用 `keyevent 224`（KEYCODE_WAKEUP，幂等点亮），唤醒 1 轮即成功且不重复熄屏；开机脚本不受影响（开机时屏幕本就熄灭，26 点亮正确）。
+- 解锁逻辑统一为**分步检测 + 条件式 ENTER**：点亮 → 上滑 →（已解锁则跳过 PIN）→ 输 PIN →（已解锁则跳过）→ 补 `keyevent 66`；兼容滑动解锁、PIN 自动提交、PIN 需确认（乐视 EUI）三类 ROM。App 侧与三个开机脚本（通用/S20/乐视）同步。
+- Web 设置页新增「清除 PIN」复选框：手机取消锁屏密码后可一键清空 PIN（留空仍=不修改）；`PinBoot.sync()` 支持空 PIN，把开机脚本 `UNLOCK_PIN` 行一并置空，并补上通用模块 `s20remote-universal` 路径。
+- Web「唤醒」返回信息去除重复的「尝试 N 次」（服务端 msg 已含，前端不再拼一次）。
+- 真机（乐视 X800+ / Android 7.1.1）验证：开机 `unlocked after ENTER` 成功；手动唤醒 1 轮解锁、Awake 保持；PIN 清空/重设双向同步正常。
 
 ### v1.3.0（versionCode 19）
 
