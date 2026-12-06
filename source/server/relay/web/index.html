@@ -92,6 +92,7 @@ input[readonly]{opacity:.7;cursor:not-allowed}
   <button data-t="apps">应用</button>
   <button data-t="files">文件</button>
   <button data-t="screen">屏幕</button>
+  <button data-t="media">媒体</button>
   <button data-t="a11y">无障碍</button>
   <button data-t="config">配置</button>
   <button data-t="log">日志</button>
@@ -211,6 +212,45 @@ input[readonly]{opacity:.7;cursor:not-allowed}
   </div>
   <div class="card" style="text-align:center">
     <div id="shotBox" class="small">暂无截图</div>
+  </div>
+</div>
+
+<div id="tab-media" style="display:none">
+  <div class="card">
+    <div class="row">
+      <button class="pri" onclick="takePhoto()">拍照</button>
+      <div style="width:100px"><label>摄像头</label>
+        <select id="camFacing"><option value="back" selected>后置</option><option value="front">前置</option></select></div>
+      <div style="width:100px"><label>宽度(px)</label>
+        <select id="photoW"><option value="720">720</option><option value="1080" selected>1080</option><option value="1440">1440</option></select></div>
+      <div style="width:100px"><label>JPEG 质量</label>
+        <select id="photoQ"><option value="60">60</option><option value="80" selected>80</option><option value="90">90</option></select></div>
+      <button onclick="savePhoto()">保存图片</button>
+      <span id="photoInfo" class="small" style="flex:1;min-width:180px">点击「拍照」由手机摄像头直接拍摄（无需亮屏）</span>
+    </div>
+    <div class="small" style="margin-top:8px">
+      拍照使用系统相机硬件（Camera2）在后台直接拍摄；本地会另存一份到
+      <code>/sdcard/DCIM/S20Remote</code>。缺权限时自动用 root 授权；仍不可用则拉起系统相机 App 人工拍摄。
+    </div>
+  </div>
+  <div class="card" style="text-align:center">
+    <div id="photoBox" class="small">暂无照片</div>
+  </div>
+  <div class="card">
+    <div class="row">
+      <button class="pri" id="recBtn" onclick="doRecord()">开始录音</button>
+      <button id="recStopBtn" style="display:none" onclick="doRecordStop()">停止</button>
+      <div style="width:110px"><label>时长(秒)</label>
+        <input id="recSec" type="number" value="15" min="1" max="86400" style="width:100%"></div>
+      <span id="recInfo" class="small" style="flex:1;min-width:180px">录音由手机麦克风采集，AAC 编码（1~86400 秒，最长 24 小时）</span>
+    </div>
+    <div class="small" style="margin-top:8px">
+      录音命令立即返回、后台录制：开始后本页每 2 秒轮询进度，可随时点「停止」提前结束；
+      完成后文件保存在 <code>/sdcard/Music/S20Remote</code> 并可点击下载。屏幕锁定时开始录音会先自动解锁（约 5-10 秒）。
+    </div>
+  </div>
+  <div class="card" style="text-align:center">
+    <div id="recBox" class="small">暂无录音</div>
   </div>
 </div>
 
@@ -633,6 +673,104 @@ function saveShot(){
   a.href='data:image/jpeg;base64,'+shotB64; a.download=n; a.click();
   logLine('已导出截图 '+n,true);
 }
+// ====== 媒体：拍照 / 录音 ======
+let photoB64='';
+function takePhoto(){
+  const facing=$('camFacing').value, max=parseInt($('photoW').value)||1080, quality=parseInt($('photoQ').value)||80;
+  const t0=Date.now();
+  $('photoInfo').textContent='拍照请求已发送，等待手机回传…';
+  $('photoBox').className='small'; $('photoBox').textContent='拍照进行中…';
+  cmd('media.photo',{facing,max,quality,save:true}).then(r=>{
+    const d=r.data||{};
+    if(d.mode==='cameraApp'){ // 降级：已拉起系统相机 App，需人工拍摄
+      $('photoBox').className='small'; $('photoBox').textContent=d.hint||'已拉起系统相机';
+      $('photoInfo').textContent='降级模式：已拉起系统相机 App';
+      logLine('拍照降级：已拉起系统相机 App（'+(d.hint||'')+'）',true);
+      return;
+    }
+    if(!d.ok||!d.b64) throw new Error(d.error||'手机未返回照片');
+    photoB64=d.b64;
+    $('photoBox').className='';
+    $('photoBox').innerHTML='<img alt="手机拍摄照片" src="data:'+(d.mime||'image/jpeg')+';base64,'+d.b64+'"'
+      +' style="max-width:100%;border:1px solid var(--bord);border-radius:8px">';
+    $('photoInfo').innerHTML=(d.facing==='front'?'前置':'后置')+' 原图 '+d.width+'×'+d.height+' → '+d.outWidth+'×'+d.outHeight
+      +' · '+fmtSize(d.bytes||0)+' · 耗时 '+(d.ms!=null?d.ms:(Date.now()-t0))+'ms'
+      +(d.savedPath?' · 已存 '+esc(d.savedPath):'');
+    logLine('拍照完成：'+(d.facing==='front'?'前置':'后置')+' '+d.outWidth+'×'+d.outHeight+' '+fmtSize(d.bytes||0),true);
+  }).catch(e=>{
+    $('photoBox').className='small'; $('photoBox').textContent='拍照失败：'+e.message;
+    $('photoInfo').textContent='拍照失败：'+e.message;
+    logLine('拍照失败: '+e.message,false);
+  });
+}
+function savePhoto(){
+  if(!photoB64)return logLine('保存图片：请先拍照',false);
+  const d=new Date();const n='s20cam_'+d.getFullYear()+two(d.getMonth()+1)+two(d.getDate())+'_'+two(d.getHours())+two(d.getMinutes())+two(d.getSeconds())+'.jpg';
+  const a=document.createElement('a');
+  a.href='data:image/jpeg;base64,'+photoB64; a.download=n; a.click();
+  logLine('已导出照片 '+n,true);
+}
+let recPollTimer=null;
+function recSetBusy(b){
+  $('recBtn').disabled=b; $('recBtn').textContent=b?'录音中…':'开始录音';
+  $('recStopBtn').style.display=b?'':'none';
+  if(recPollTimer){clearInterval(recPollTimer);recPollTimer=null;}
+}
+function doRecord(){
+  const seconds=Math.min(86400,Math.max(1,parseInt($('recSec').value)||15));
+  $('recSec').value=seconds;
+  $('recInfo').textContent='录音指令下发中…';
+  cmd('media.record',{seconds}).then(r=>{
+    const d=r.data||{};
+    if(!d.ok) throw new Error(d.error||'启动失败');
+    recSetBusy(true);
+    $('recBox').className='small'; $('recBox').textContent='录音进行中…';
+    $('recInfo').textContent='录音进行中（目标 '+d.seconds+' 秒），每 2 秒刷新进度';
+    logLine('录音已开始：目标 '+d.seconds+'s',true);
+    recPollTimer=setInterval(pollRec,2000); pollRec();
+  }).catch(e=>{
+    $('recInfo').textContent='录音启动失败：'+e.message;
+    logLine('录音启动失败: '+e.message,false);
+  });
+}
+function pollRec(){
+  cmd('media.recordStatus',{}).then(r=>{
+    const d=r.data||{};
+    if(d.recording){
+      $('recInfo').textContent='录音中：已录 '+d.elapsedSec+'s / 目标 '+d.targetSec+'s · '+fmtSize(d.bytes||0);
+    }else{
+      recSetBusy(false);
+      const last=d.last;
+      if(last&&last.ok){
+        const path=last.path||last.savedPath||'';
+        $('recBox').className='';
+        $('recBox').innerHTML='最近录音：<b>'+fmtSize(last.bytes||0)+'</b> · '+last.seconds+' 秒'
+          +(path?' · <button data-rp="'+esc(path)+'" onclick="download(this.dataset.rp)">下载</button>':'')
+          +'<div class="small" style="margin-top:4px">'+esc(path||'')+'</div>';
+        $('recInfo').textContent='录音完成：'+last.seconds+' 秒 · '+fmtSize(last.bytes||0)
+          +(last.stopped?'（手动停止）':'')+(path?' · '+path:'');
+        logLine('录音完成：'+last.seconds+'s '+fmtSize(last.bytes||0),true);
+      }else if(last){
+        $('recInfo').textContent='上次录音失败：'+(last.error||'未知');
+      }else{
+        $('recInfo').textContent='当前无录音任务';
+      }
+    }
+  }).catch(e=>{$('recInfo').textContent='状态查询失败：'+e.message;});
+}
+function doRecordStop(){
+  $('recStopBtn').disabled=true;
+  cmd('media.recordStop',{}).then(r=>{
+    $('recStopBtn').disabled=false;
+    const d=r.data||{};
+    if(!d.ok&&!d.recording) throw new Error(d.error||'停止失败');
+    $('recInfo').textContent='停止指令已下发，等待录音收尾…';
+    setTimeout(pollRec,800);
+  }).catch(e=>{
+    $('recStopBtn').disabled=false;
+    $('recInfo').textContent='停止失败：'+e.message;
+  });
+}
 // ====== 最近一次上报 ======
 function two(n){return ('0'+n).slice(-2)}
 function fmtAge(sec){
@@ -1053,7 +1191,7 @@ function downloadLog(){
 document.getElementById('tabs').addEventListener('click',e=>{
   if(e.target.tagName!=='BUTTON')return;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('act',b===e.target));
-  ['status','hotspot','sms','apps','files','screen','a11y','config','log'].forEach(t=>{$('tab-'+t).style.display=(t===e.target.dataset.t?'':'none')});
+  ['status','hotspot','sms','apps','files','screen','media','a11y','config','log'].forEach(t=>{$('tab-'+t).style.display=(t===e.target.dataset.t?'':'none')});
   if(e.target.dataset.t==='a11y')loadA11y();
   if(e.target.dataset.t==='config')loadConfig();
   if(e.target.dataset.t==='log')loadLog();

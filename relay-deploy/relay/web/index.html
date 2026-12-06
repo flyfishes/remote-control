@@ -103,7 +103,7 @@ input[readonly]{opacity:.7;cursor:not-allowed}
     <button onclick="refreshSw()">刷新开关</button>
     <button id="btnScreenOff" onclick="screenOff()">熄屏</button>
     <button id="btnWakeUp" onclick="wakeUp()">唤醒</button>
-    <button onclick="cmd('ddns.update',{}).then(r=>logLine('DDNS: '+JSON.stringify(r.data)))">更新 DDNS</button>
+    <button onclick="cmd('ddns.update',{force:true}).then(r=>logLine('DDNS: '+JSON.stringify(r.data)))">更新 DDNS</button>
     <button id="btnReboot" class="dng" onclick="rebootDev()">重启手机</button>
   </div>
   <div class="row" id="swRow" style="margin-top:8px">开关加载中…</div></div>
@@ -341,7 +341,7 @@ input[readonly]{opacity:.7;cursor:not-allowed}
       <div><label>IP 类型</label><select id="cfgDdnsIpType"><option value="ipv6">IPv6</option><option value="ipv4">IPv4</option><option value="all">IPv4+IPv6</option></select></div>
       <div><label>更新间隔（分钟，默认360=6小时）</label><input id="cfgDdnsMin" type="number" value="360" min="1"></div>
     </div>
-    <div class="row" style="margin-top:8px"><button onclick="cmd('ddns.update',{}).then(r=>logLine('更新 DDNS: '+JSON.stringify(r.data)))">立即更新 DDNS</button><button onclick="cmd('ddns.get',{}).then(r=>{out('cfgOut',r.data);logLine('查询 DDNS 状态完成')})">查询 DDNS 状态</button></div>
+    <div class="row" style="margin-top:8px"><button onclick="cmd('ddns.update',{force:true}).then(r=>logLine('更新 DDNS: '+JSON.stringify(r.data)))">立即更新 DDNS</button><button onclick="cmd('ddns.get',{}).then(r=>{out('cfgOut',r.data);logLine('查询 DDNS 状态完成')})">查询 DDNS 状态</button></div>
   </div>
   <div class="card">
     <h2>日志</h2>
@@ -565,7 +565,7 @@ function cmd(c,p,cb){
 function renderCaps(d){
   if(!d){ $('capBox').innerHTML='不可用'; return; }
   const perms=d.perms||{};
-  const names={sms:'发短信',smsRead:'读短信',phone:'电话',location:'定位',notifications:'通知',camera:'相机',mic:'麦克风',bluetooth:'蓝牙'};
+  const names={sms:'发短信',smsRead:'读短信',phone:'电话',location:'定位',notifications:'通知',bluetooth:'蓝牙'};
   const pv=Object.keys(names).map(k=>{
     const g=(perms[k]||{}).granted;
     return names[k]+' '+(g===true?'✓':(g===false?'✗':'-'));
@@ -755,7 +755,8 @@ function doRecordStop(){
   });
 }
 // ====== 最近一次上报 ======
-function two(n){return ('0'+n).slice(-2)}function fmtAge(sec){
+function two(n){return ('0'+n).slice(-2)}
+function fmtAge(sec){
   if(sec<0)sec=0;
   if(sec<60)return Math.round(sec)+' 秒前';
   if(sec<3600)return Math.round(sec/60)+' 分钟前';
@@ -955,37 +956,13 @@ function loadApps(){
     let h='<table><tr><th>#</th><th>应用</th><th>包名</th><th>版本</th><th>操作</th></tr>';
     r.data.apps.forEach((a,i)=>{
       h+='<tr><td class="small">'+(i+1)+'</td><td>'+esc(a.label)+'</td><td class="small">'+a.pkg+'</td><td>'+a.versionName+'</td>'
-        +'<td><button data-start="'+i+'">启</button> '
-        +'<button data-stop="'+i+'">停</button> '
-        +'<button data-unins="'+i+'">卸载</button></td></tr>';
+        +'<td><button onclick="cmd(\'app.start\',{pkg:\''+a.pkg+'\'}).then(()=>logLine(\'启动应用 '+a.pkg+' ✓\',true))">启</button> '
+        +'<button onclick="cmd(\'app.stop\',{pkg:\''+a.pkg+'\'}).then(()=>logLine(\'停止应用 '+a.pkg+' ✓\',true))">停</button> '
+        +'<button onclick="delApp(\''+a.pkg+'\')">卸载</button></td></tr>';
     });
     $('appBox').innerHTML=h||'无';
-    $('appBox')._apps=r.data.apps;
-    // 事件委托：包名从缓存取，避免引号/特殊字符破坏内联 onclick
-    $('appBox').onclick=e=>{
-      const b=e.target.closest('button');if(!b)return;
-      const list=$('appBox')._apps||[];const a=list[+(b.dataset.start||b.dataset.stop||b.dataset.unins)];
-      if(!a)return;
-      if(b.dataset.start!==undefined)startApp(a.pkg);
-      else if(b.dataset.stop!==undefined)stopApp(a.pkg);
-      else delApp(a.pkg);
-    };
     logLine('查询应用: 共 '+r.data.count+' 个');
   });
-}
-function startApp(pkg){
-  cmd('app.start',{pkg}).then(r=>{
-    const d=r.data||{};
-    logLine('启动 '+pkg+': '+(d.ok?'成功':'失败')+(d.method?' ['+d.method+']':'')+' '+(d.output||''),!!d.ok);
-    if(!d.ok)logLine('  ↳ '+(d.hint||'未知原因'),false);
-  }).catch(e=>logLine('启动 '+pkg+' 失败: '+e.message,false));
-}
-function stopApp(pkg){
-  cmd('app.stop',{pkg}).then(r=>{
-    const d=r.data||{};
-    logLine('停止 '+pkg+': '+(d.ok?'成功':'失败')+' '+(d.output||''),!!d.ok);
-    if(!d.ok)logLine('  ↳ '+(d.hint||d.errCode||'未知原因'),false);
-  }).catch(e=>logLine('停止 '+pkg+' 失败: '+e.message,false));
 }
 function delApp(pkg){if(confirm('卸载 '+pkg+' ?'))cmd('app.uninstall',{pkg}).then(r=>{logLine('卸载 '+pkg+': '+r.data.output,r.data.output&&r.data.output.includes('Success'));loadApps()})}
 function uploadApk(input){
