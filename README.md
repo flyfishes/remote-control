@@ -34,8 +34,8 @@ s20-remote/
 │   └── magisk/                # Magisk 模块（priv-app 安装 + 开机脚本 + 热点 helper）
 ├── deploy/                    # 部署产物（可直接拷贝到目标机）
 │   ├── app/
-│   │   ├── S20Remote-1.3.1.apk        # 通用 APK（S20 / X800 共用，签名一致）
-│   │   ├── S20Remote-1.3.1-x800.apk   # X800 包（= 最新 release，minSdk 23）
+│   │   ├── S20Remote-1.3.2.apk        # 通用 APK（S20 / X800 共用，签名一致）
+│   │   ├── S20Remote-1.3.2-x800.apk   # X800 包（= 最新 release，minSdk 23）
 │   │   ├── s20remote-magisk.zip       # S20 Magisk 模块（priv-app + 开机自启 + 三星热点 helper）
 │   │   ├── x800-magisk.zip            # X800 Magisk 包（开机脚本 + AOSP 热点 helper dex）
 │   │   └── s20remote-magisk-universal.zip  # 通用开机模块（任意 Android 6-16 root 设备，双 helper）
@@ -59,6 +59,7 @@ s20-remote/
 | 短信 收/发/删/检索 | 按地址、关键字、时间段过滤 | 否 | SEND_SMS / READ_SMS |
 | 文件管理 | 列表/读/写/删/改/复制/详情 | 是（全盘） | 无 root 时仅 `/sdcard` + 应用私有目录，需「所有文件访问」 |
 | 应用管理 | 列表/安装/卸载/启动/停止/进程 | 是 | 列表可无 root（PackageManager） |
+| 无障碍服务 | 列出已安装的支持无障碍的应用，选择后开启/关闭指定服务 | 部分 | 列表/查询免 root；写入需 root。API 23–36 通用，追加不覆盖，Android 13+ 受限设置自动放行 |
 | 截屏 | 缩放 + JPEG 压缩后回传 | 是 | — |
 | 拍照 / 录音 | Camera2 拍照、MediaRecorder 录音（异步，最长 24 小时） | 否* | 需 CAMERA / RECORD_AUDIO 权限；缺权限时 root 自动授权并置 App 前台 |
 | 熄屏 | `keyevent 223`（回退 26） | 是 | 无 root 可用「设备管理员 lockNow」 |
@@ -109,7 +110,7 @@ s20-remote/
 ### 方式 A：普通 APK（最小依赖，基础功能可用）
 
 ```bash
-adb install -r deploy/app/S20Remote-1.3.1.apk
+adb install -r deploy/app/S20Remote-1.3.2.apk
 # 或直接把 APK 拷到手机点击安装
 ```
 
@@ -133,7 +134,7 @@ X800 的 EUI 系统会拦截 `BOOT_COMPLETED` 广播，且无三星 `SemWifiMana
 
 ```bash
 # 1) 安装 APK（S20 / X800 通用，minSdk 23）
-adb install -r deploy/app/S20Remote-1.3.1-x800.apk
+adb install -r deploy/app/S20Remote-1.3.2-x800.apk
 
 # 2) Magisk App「从本地安装」刷入 x800-magisk.zip 并重启
 #    包含：service.sh（开机 root 拉服务，绕过 EUI 自启拦截）
@@ -148,8 +149,8 @@ adb install -r deploy/app/S20Remote-1.3.1-x800.apk
 
 ```bash
 # 1) 先装 APK（两种方式任选）
-adb install -r deploy/app/S20Remote-1.3.1.apk        # S20 / 高版本机型
-# 或 adb install -r deploy/app/S20Remote-1.3.1-x800.apk  # 低版本机型（minSdk 23，同一 APK 内容）
+adb install -r deploy/app/S20Remote-1.3.2.apk        # S20 / 高版本机型
+# 或 adb install -r deploy/app/S20Remote-1.3.2-x800.apk  # 低版本机型（minSdk 23，同一 APK 内容）
 
 # 2) Magisk「从本地安装」刷入 s20remote-magisk-universal.zip → 重启
 ```
@@ -311,6 +312,9 @@ location / { proxy_pass http://127.0.0.1:9000; }
 | `device.reboot` | — | 重启（需 root） |
 | `device.screenOff` | — | 熄屏（root 或设备管理员） |
 | `device.wakeUp` | — | 点亮并在锁屏时按 PIN 解锁（需 root） |
+| `a11y.list` | — | **无障碍**（v1.3.2）：列出已安装且声明 AccessibilityService 的服务，含应用名/组件/系统标记/是否已开启 |
+| `a11y.get` | — | 当前已开启的无障碍服务列表与开关状态 |
+| `a11y.set` | `component` `on` | 开启/关闭指定服务：追加或移除（不覆盖其它服务），写 `enabled_accessibility_services` + `accessibility_enabled`，回读校验，失败回滚；Android 13+ 受限设置自动放行后重试 |
 | `screen.capture` | `max`(默认720) `quality`(默认70) | 截屏，返回 base64 + 尺寸/耗时 |
 | `media.photo` | `facing`(back/front) `max`(默认1080) `quality`(默认80) `save` | **拍照**（v1.3.0）：Camera2 后台直接拍摄（无需亮屏），返回 base64 JPEG；缺权限时 root 自动 `pm grant`+`appops allow`，仍不可用则降级拉起系统相机 App（返回 `mode=cameraApp`）；另存 `/sdcard/DCIM/S20Remote` |
 | `media.record` | `seconds`(1~86400，默认15) | **录音**（v1.3.0，异步）：立即返回，后台录制 AAC/m4a（最长 24 小时）；另存 `/sdcard/Music/S20Remote`。屏幕锁定时自动解锁并将 App 置于前台 |
@@ -367,7 +371,7 @@ SQLite（`relay/store.py`）：`device_state(device, last_seen, last_status…)`
 cd source/app
 chmod +x ./gradlew
 JAVA_HOME=<jdk17> ./gradlew assembleRelease --no-daemon
-# 产物：app/build/outputs/apk/release/app-release.apk（versionCode 20 / 1.3.1）
+# 产物：app/build/outputs/apk/release/app-release.apk（versionCode 21 / 1.3.2）
 ```
 
 - JDK 17 + Gradle 8.7（wrapper 自带）+ Android SDK 33 / build-tools 34.0.0；AGP 8.1.4 + Kotlin 1.9.22 + BouncyCastle（自签证书）
@@ -421,6 +425,15 @@ JAVA_HOME=<jdk17> ./gradlew assembleRelease --no-daemon
 | X800 开热点后自身 WiFi 断开 | Android 6.0 WiFi 与热点互斥，属系统限制，非程序 bug |
 
 ## 更新记录
+
+### v1.3.2（versionCode 21）
+
+- 新增「无障碍」模块与 Web 页签：`a11y.list` / `a11y.get` / `a11y.set`，可列出手机中已安装且声明无障碍服务的应用（含系统服务标注），选择后开启/关闭。
+- 枚举以 `PackageManager.queryIntentServices`（API 1+，33+ 走 `ResolveInfoFlags` 重载）为主，`cmd package query-services`（sdk≥26）补充；开启统一写 `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` + `ACCESSIBILITY_ENABLED`，**API 23–36 命令一致，无需机型专属实现**。
+- 开启采用追加策略（去重、不覆盖已开启的其它服务），关闭只移除该项；写入后等待并回读校验，失败自动回滚到操作前快照；`component` 严格白名单校验防 shell 注入。
+- Android 13+ 旁加载应用受 `ACCESS_RESTRICTED_SETTINGS` 限制：回读被系统回滚时自动 `cmd appops set … allow` 并重试一次。
+- 真机（SM-G9810 / Android 13 / SDK 33）验证：列出 11 个候选与 `dumpsys accessibility` 一致；开启后系统 `Enabled services` 实际绑定；追加/移除/恢复原状全通过；非法 component 被 `BAD_PARAM` 拒绝。设备最终恢复为「无已开启服务」。
+- 已知差异：中转 Web 页 `source/server/relay/web/index.html` 缺 `media` 页签（历史遗留），本次未改动。
 
 ### v1.3.1（versionCode 20）
 

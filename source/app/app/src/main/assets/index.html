@@ -93,6 +93,7 @@ input[readonly]{opacity:.7;cursor:not-allowed}
   <button data-t="files">文件</button>
   <button data-t="screen">屏幕</button>
   <button data-t="media">媒体</button>
+  <button data-t="a11y">无障碍</button>
   <button data-t="config">配置</button>
   <button data-t="log">日志</button>
 </div>
@@ -251,6 +252,21 @@ input[readonly]{opacity:.7;cursor:not-allowed}
   <div class="card" style="text-align:center">
     <div id="recBox" class="small">暂无录音</div>
   </div>
+</div>
+
+<div id="tab-a11y" style="display:none">
+  <div class="card">
+    <div class="row">
+      <button class="pri" onclick="loadA11y()">刷新列表</button>
+      <span id="a11ySummary" class="small">未查询</span>
+    </div>
+    <div id="a11yEnabled" class="small" style="margin-top:6px">当前已开启：—</div>
+    <div class="small" style="margin-top:6px">
+      开启会把所选服务<b>追加</b>到系统已开启列表（不影响其它服务）；关闭只移除该项。
+      Android 13+ 若被系统「受限设置」拦截，会自动放行后重试；写入后回读校验，失败自动回滚。
+    </div>
+  </div>
+  <div class="card" style="overflow:auto;max-height:520px"><div id="a11yBox">未查询</div></div>
 </div>
 
 <div id="tab-config" style="display:none">
@@ -951,6 +967,41 @@ function delChecked(){
 }
 function delAll(){if(confirm('确认清空全部短信？'))cmd('sms.delete',{all:true,force:true}).then(r=>{logLine('清空短信 '+r.data.deleted+' 条 ✓',true);loadSms()})}
 // ====== 应用 ======
+// ====== 无障碍服务 ======
+function loadA11y(){
+  cmd('a11y.list',{}).then(r=>{
+    const d=r.data||{}, list=d.services||[];
+    let h='<table><tr><th>#</th><th>应用</th><th>服务</th><th>组件</th><th>状态</th><th>操作</th></tr>';
+    list.forEach((s,i)=>{
+      const st=s.enabled?'<span style="color:var(--teal)">已开启</span>':'<span class="small">未开启</span>';
+      h+='<tr><td class="small">'+(i+1)+'</td><td>'+esc(s.label)+(s.system?' <span class="small">[系统]</span>':'')+'</td>'
+        +'<td>'+esc(s.serviceLabel||'—')+'</td><td class="small">'+esc(s.component)+'</td><td>'+st+'</td>'
+        +'<td><button data-a11y="'+(s.enabled?'off':'on')+'" data-i="'+i+'">'+(s.enabled?'关闭':'开启')+'</button></td></tr>';
+    });
+    $('a11yBox').innerHTML=h||'未发现支持无障碍的应用';
+    $('a11yBox')._list=list;
+    const en=d.enabled||[];
+    $('a11yEnabled').innerHTML='当前已开启 <b>'+en.length+'</b> 项'+(en.length?'：'+en.map(esc).join('、'):'')
+      +' ｜ SDK '+d.sdk+' ｜ root '+(d.root?'是':'否')+' ｜ 枚举 '+(d.mode||'—');
+    $('a11ySummary').textContent='共 '+d.count+' 个候选服务';
+    $('a11yBox').onclick=e=>{
+      const b=e.target.closest('button');if(!b)return;
+      const s=($('a11yBox')._list||[])[+b.dataset.i];if(!s)return;
+      setA11y(s.component,b.dataset.a11y==='on',s.label);
+    };
+    logLine('查询无障碍服务: 共 '+d.count+' 个，已开启 '+en.length+' 个');
+  }).catch(e=>logLine('查询无障碍服务失败: '+e.message,false));
+}
+function setA11y(component,on,label){
+  const name=label||component;
+  logLine((on?'开启':'关闭')+' '+name+' …');
+  cmd('a11y.set',{component,on}).then(r=>{
+    const d=r.data||{};
+    logLine((on?'开启':'关闭')+' '+name+': '+(d.ok?'成功':'失败')
+      +(d.restrictedAllowed?' [已放行受限设置]':'')+(d.hint?' — '+d.hint:''),!!d.ok);
+    loadA11y();
+  }).catch(e=>logLine('无障碍操作失败: '+e.message,false));
+}
 function loadApps(){
   cmd('app.list',{keyword:$('appKw').value,system:$('appSys').checked}).then(r=>{
     let h='<table><tr><th>#</th><th>应用</th><th>包名</th><th>版本</th><th>操作</th></tr>';
@@ -1163,7 +1214,8 @@ function downloadLog(){
 document.getElementById('tabs').addEventListener('click',e=>{
   if(e.target.tagName!=='BUTTON')return;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('act',b===e.target));
-  ['status','hotspot','sms','apps','files','screen','media','config','log'].forEach(t=>{$('tab-'+t).style.display=(t===e.target.dataset.t?'':'none')});
+  ['status','hotspot','sms','apps','files','screen','media','a11y','config','log'].forEach(t=>{$('tab-'+t).style.display=(t===e.target.dataset.t?'':'none')});
+  if(e.target.dataset.t==='a11y')loadA11y();
   if(e.target.dataset.t==='config')loadConfig();
   if(e.target.dataset.t==='log')loadLog();
 });

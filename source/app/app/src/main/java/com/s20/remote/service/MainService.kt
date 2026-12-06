@@ -101,6 +101,7 @@ class MainService : Service() {
         com.s20.remote.modules.SwitchGuard.register(this)
         com.s20.remote.modules.ScreenModule.register(this)
         com.s20.remote.modules.MediaModule.register(this)
+        com.s20.remote.modules.AccessibilityModule.register(this)
         Logger.i(TAG, "modules registered: ${com.s20.remote.core.CommandRouter.commands().size}")
     }
 
