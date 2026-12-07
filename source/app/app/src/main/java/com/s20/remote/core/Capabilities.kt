@@ -100,6 +100,7 @@ object Capabilities {
         f.put("hotspot", if (hasRoot && o.getBoolean("samsung")) "ok" else "no")
         f.put("screenshot", if (hasRoot) "ok" else "no")
         f.put("reboot", if (hasRoot) "ok" else "no")
+        f.put("shutdown", if (hasRoot) "ok" else "no")
         f.put("unlock", if (hasRoot) "ok" else "no")
         f.put("screenOff", if (hasRoot || o.getBoolean("deviceAdmin")) "ok" else "no")
         f.put("switchSet", if (hasRoot) "ok" else if (Build.VERSION.SDK_INT <= 28) "degraded" else "degraded")

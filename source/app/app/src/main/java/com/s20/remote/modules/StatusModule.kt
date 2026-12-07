@@ -30,6 +30,7 @@ object StatusModule {
         CommandRouter.register("net.publicIp") { p -> publicIp(p.optBoolean("refresh", false)) }
         CommandRouter.register("device.info") { deviceInfo() }
         CommandRouter.register("device.reboot") { rebootDevice() }
+        CommandRouter.register("device.shutdown") { shutdownDevice() }
         CommandRouter.register("device.screenOff") { screenOff() }
         CommandRouter.register("device.wakeUp") { wakeUp() }
         CommandRouter.register("traffic.check") { com.s20.remote.net.StatusReporter.forceCheck(ctx) }
@@ -305,6 +306,20 @@ object StatusModule {
             Runtime.getRuntime().exec(arrayOf("su", "-c", "reboot"))
             Logger.i("Status", "reboot issued")
             return JSONObject().put("ok", true).put("msg", "rebooting")
+        } catch (e: Exception) {
+            return JSONObject().put("ok", false).put("error", e.message ?: e.toString())
+        }
+    }
+
+    /** 关机：reboot -p 为主、setprop sys.powerctl shutdown 兜底，兼容不同 ROM；不等待命令返回 */
+    fun shutdownDevice(): JSONObject {
+        if (!RootShell.available()) return Capabilities.needRoot("device.shutdown")
+            .put("ok", false).put("error", "需要 root 权限")
+        try {
+            Runtime.getRuntime().exec(arrayOf("su", "-c",
+                "reboot -p 2>/dev/null || setprop sys.powerctl shutdown"))
+            Logger.i("Status", "shutdown issued")
+            return JSONObject().put("ok", true).put("msg", "shutting down")
         } catch (e: Exception) {
             return JSONObject().put("ok", false).put("error", e.message ?: e.toString())
         }

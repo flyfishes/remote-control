@@ -1,6 +1,6 @@
 # S20 / Letv X800 Remote（远程控制）
 
-用已 root 的手机作为被控端——支持 **三星 Galaxy S20 5G（SM-G9810 / Android 13）** 与 **乐视 1 Pro X800（Android 6.0）**，通过 **网页控制台** 远程查看状态、收发短信、管理应用与文件、拍照录音、截屏、开关网络、熄屏/唤醒/重启。支持两种链路：
+用已 root 的手机作为被控端——支持 **三星 Galaxy S20 5G（SM-G9810 / Android 13）** 与 **乐视 1 Pro X800（Android 6.0）**，通过 **网页控制台** 远程查看状态、收发短信、管理应用与文件、拍照录音、截屏、开关网络、熄屏/唤醒/重启/关机。支持两种链路：
 
 ```
                      ┌──────────────────────────────┐
@@ -34,8 +34,8 @@ s20-remote/
 │   └── magisk/                # Magisk 模块（priv-app 安装 + 开机脚本 + 热点 helper）
 ├── deploy/                    # 部署产物（可直接拷贝到目标机）
 │   ├── app/
-│   │   ├── S20Remote-1.3.2.apk        # 通用 APK（S20 / X800 共用，签名一致）
-│   │   ├── S20Remote-1.3.2-x800.apk   # X800 包（= 最新 release，minSdk 23）
+│   │   ├── S20Remote-1.3.3.apk        # 通用 APK（S20 / X800 共用，签名一致）
+│   │   ├── S20Remote-1.3.3-x800.apk   # X800 包（= 最新 release，minSdk 23）
 │   │   ├── s20remote-magisk.zip       # S20 Magisk 模块（priv-app + 开机自启 + 三星热点 helper）
 │   │   ├── x800-magisk.zip            # X800 Magisk 包（开机脚本 + AOSP 热点 helper dex）
 │   │   └── s20remote-magisk-universal.zip  # 通用开机模块（任意 Android 6-16 root 设备，双 helper）
@@ -59,12 +59,13 @@ s20-remote/
 | 短信 收/发/删/检索 | 按地址、关键字、时间段过滤 | 否 | SEND_SMS / READ_SMS |
 | 文件管理 | 列表/读/写/删/改/复制/详情 | 是（全盘） | 无 root 时仅 `/sdcard` + 应用私有目录，需「所有文件访问」 |
 | 应用管理 | 列表/安装/卸载/启动/停止/进程 | 是 | 列表可无 root（PackageManager） |
-| 无障碍服务 | 列出已安装的支持无障碍的应用，选择后开启/关闭指定服务 | 部分 | 列表/查询免 root；写入需 root。API 23–36 通用，追加不覆盖，Android 13+ 受限设置自动放行 |
+| 无障碍服务 | 列出已安装的支持无障碍的应用，选择后开启/关闭指定服务 | 部分 | 列表/查询免 root；写入需 root。API 23–36 通用，追加不覆盖，Android 13+ 受限设置自动放行；App 首页「配置 → 无障碍服务」亦可点选开启 |
 | 截屏 | 缩放 + JPEG 压缩后回传 | 是 | — |
 | 拍照 / 录音 | Camera2 拍照、MediaRecorder 录音（异步，最长 24 小时） | 否* | 需 CAMERA / RECORD_AUDIO 权限；缺权限时 root 自动授权并置 App 前台 |
 | 熄屏 | `keyevent 223`（回退 26） | 是 | 无 root 可用「设备管理员 lockNow」 |
 | 唤醒 / 自动解锁 | 点亮 → 上滑 → 输入 PIN | 是 | PIN 存 DE 区，接口不回显 |
 | 重启 | `su -c reboot` | 是 | — |
+| 关机 | `reboot -p`（回退 `setprop sys.powerctl shutdown`），需 root | 是 | App 首页「关机设备」按钮，5 秒倒计时可取消；**关机后需手动开机** |
 | WiFi / 蓝牙 开关 | 读状态走公共 API；写操作 root 优先 | 是 | 无 root：WiFi≤9、蓝牙≤12 可用系统 API |
 | 移动数据 / 定位 开关 | `svc data` / `settings put` | 是 | 无公共 API |
 | 热点管理 | SSID/密码/频段、客户端列表 | 是 | 三星用 `s20apcfg.dex`（SemWifiManager）；X800 等 AOSP 机型用 `s20letvh.dex`（uid1000 helper） |
@@ -110,7 +111,7 @@ s20-remote/
 ### 方式 A：普通 APK（最小依赖，基础功能可用）
 
 ```bash
-adb install -r deploy/app/S20Remote-1.3.2.apk
+adb install -r deploy/app/S20Remote-1.3.3.apk
 # 或直接把 APK 拷到手机点击安装
 ```
 
@@ -134,7 +135,7 @@ X800 的 EUI 系统会拦截 `BOOT_COMPLETED` 广播，且无三星 `SemWifiMana
 
 ```bash
 # 1) 安装 APK（S20 / X800 通用，minSdk 23）
-adb install -r deploy/app/S20Remote-1.3.2-x800.apk
+adb install -r deploy/app/S20Remote-1.3.3-x800.apk
 
 # 2) Magisk App「从本地安装」刷入 x800-magisk.zip 并重启
 #    包含：service.sh（开机 root 拉服务，绕过 EUI 自启拦截）
@@ -149,8 +150,8 @@ adb install -r deploy/app/S20Remote-1.3.2-x800.apk
 
 ```bash
 # 1) 先装 APK（两种方式任选）
-adb install -r deploy/app/S20Remote-1.3.2.apk        # S20 / 高版本机型
-# 或 adb install -r deploy/app/S20Remote-1.3.2-x800.apk  # 低版本机型（minSdk 23，同一 APK 内容）
+adb install -r deploy/app/S20Remote-1.3.3.apk        # S20 / 高版本机型
+# 或 adb install -r deploy/app/S20Remote-1.3.3-x800.apk  # 低版本机型（minSdk 23，同一 APK 内容）
 
 # 2) Magisk「从本地安装」刷入 s20remote-magisk-universal.zip → 重启
 ```
@@ -176,7 +177,7 @@ adb install -r deploy/app/S20Remote-1.3.2.apk        # S20 / 高版本机型
 5. **上报与告警**：心跳间隔、电量/温度/存储阈值；
 6. **开关自动恢复**：WiFi/热点/数据/蓝牙/定位 各自独立开关 + 检查间隔（默认 300 秒）。
 
-App 首页还提供：启动/停止服务（合一按钮）、重启设备（5 秒倒计时）、更新 DDNS、检测 Root、能力与权限面板、前台空闲 30 秒自动熄屏开关、实时日志。
+App 首页还提供：启动/停止服务（合一按钮）、重启设备 / 关机设备（均 5 秒倒计时，期间可取消）、更新 DDNS、检测 Root、能力与权限面板、前台空闲 30 秒自动熄屏开关、可触摸上下滚动的实时日志框；「配置」栏新增「无障碍服务」分组，点标题展开列表、点选即开启指定服务。
 
 ---
 
@@ -310,6 +311,7 @@ location / { proxy_pass http://127.0.0.1:9000; }
 | `storage.get` | — | 内部存储总量/剩余/告警 |
 | `device.info` | — | 机型、Android 版本、uptime |
 | `device.reboot` | — | 重启（需 root） |
+| `device.shutdown` | — | **关机**（v1.3.3）：`reboot -p` 为主、`setprop sys.powerctl shutdown` 兜底，需 root；会中断连接，关机后需手动开机 |
 | `device.screenOff` | — | 熄屏（root 或设备管理员） |
 | `device.wakeUp` | — | 点亮并在锁屏时按 PIN 解锁（需 root） |
 | `a11y.list` | — | **无障碍**（v1.3.2）：列出已安装且声明 AccessibilityService 的服务，含应用名/组件/系统标记/是否已开启 |
@@ -371,7 +373,7 @@ SQLite（`relay/store.py`）：`device_state(device, last_seen, last_status…)`
 cd source/app
 chmod +x ./gradlew
 JAVA_HOME=<jdk17> ./gradlew assembleRelease --no-daemon
-# 产物：app/build/outputs/apk/release/app-release.apk（versionCode 21 / 1.3.2）
+# 产物：app/build/outputs/apk/release/app-release.apk（versionCode 22 / 1.3.3）
 ```
 
 - JDK 17 + Gradle 8.7（wrapper 自带）+ Android SDK 33 / build-tools 34.0.0；AGP 8.1.4 + Kotlin 1.9.22 + BouncyCastle（自签证书）
@@ -425,6 +427,15 @@ JAVA_HOME=<jdk17> ./gradlew assembleRelease --no-daemon
 | X800 开热点后自身 WiFi 断开 | Android 6.0 WiFi 与热点互斥，属系统限制，非程序 bug |
 
 ## 更新记录
+
+### v1.3.3（versionCode 22）
+
+- App 本机界面（MainActivity）新增三项：
+  - **关机设备**：功能卡新增按钮，与原重启共用 5 秒倒计时（可「立即执行 / 取消」），按钮实时显示剩余秒数，关机文案单独提示「需手动开机」。新增 `device.shutdown` 指令（`reboot -p` 为主、`setprop sys.powerctl shutdown` 兜底，root 校验），`cap.get` 的 `features` 增加 `shutdown` 项。
+  - **日志框可触摸上下滚动**：日志框嵌在首页 ScrollView 内、MOVE 事件被外层抢走，加 `OnTouchListener` 在按下/移动时 `requestDisallowInterceptTouchEvent(true)`、抬起恢复；保留原 `atBottom` 判断，翻看历史时不会被 2 秒自动刷新拽回底部。
+  - **配置栏「启动无障碍」**：新增第 9 个折叠分组「无障碍服务」，点标题展开即加载列表（同进程调 `AccessibilityModule.list`，不走网络），点选后台调 `a11y.set(on=true)` 并刷新「已开启 N 项」摘要；`addGroup` 扩展 `showApply` / `onExpand` 两个可选参数，不影响原有配置分组。
+- 真机验证：S20（SM-G9810 / Android 13 / SDK 33）与 X800+（Letv / Android 7.1.1 / SDK 25）均装机通过 —— 关机为**真断电**（adb 设备消失、`getprop` 报 `no devices`），倒计时弹窗与取消按钮正常，`features.shutdown=ok`，API 25/33 上无障碍列表均按 `queryIntentServices` 正常加载（S20 列出 9 个、X800+ 列出 1 个 Nova Launcher），日志框内层滚动手势实测生效（外层不动）。
+- Web 控制台 4 份 `index.html` 保持 v1.3.2 对齐版不动（关机请走 App 首页按钮，或用 `device.shutdown` 指令直调）。
 
 ### v1.3.2（versionCode 21）
 

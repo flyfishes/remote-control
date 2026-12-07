@@ -34,6 +34,7 @@ import com.s20.remote.core.IdleScreenOff
 import com.s20.remote.core.Logger
 import com.s20.remote.core.PinBoot
 import com.s20.remote.core.RootShell
+import com.s20.remote.modules.AccessibilityModule
 import com.s20.remote.modules.DdnsModule
 import com.s20.remote.modules.StatusModule
 import com.s20.remote.net.StatusReporter
@@ -43,6 +44,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
+import org.json.JSONObject
 
 /**
  * 本地控制台首页（单页）：
@@ -93,17 +95,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLastPush: TextView
     private lateinit var btnSvcToggle: Button
     private lateinit var btnReboot: Button
+    private lateinit var btnShutdown: Button
     private lateinit var btnDdns: Button
     private lateinit var btnRoot: Button
-    private var rebootDialog: AlertDialog? = null
-    private var rebootLeft = 0
-    private var rebootBusy = false
+    /** 重启/关机共用一套 5 秒倒计时；powerShutdown=false 重启 / true 关机 */
+    private var powerDialog: AlertDialog? = null
+    private var powerLeft = 0
+    private var powerBusy = false
+    private var powerShutdown = false
     /** 首页空闲自动熄屏：开关（计时统一由 core/IdleScreenOff 负责） */
     private lateinit var swIdleOff: SwitchCompat
     /** 重启倒计时用独立 Handler：首页 2 秒 ticker 的 stopTicker() 不会误杀倒计时 */
     private val dialogHandler = Handler(Looper.getMainLooper())
     private lateinit var logView: TextView
     private lateinit var logScroll: ScrollView
+    /** 配置区「无障碍服务」分组：列表容器、状态行、已开启数量 */
+    private lateinit var a11yListBox: LinearLayout
+    private lateinit var a11yStatus: TextView
+    private var a11yEnabledCount = -1
 
     /** 配置分组：key -> 输入控件绑定 */
     private sealed class Binding {
@@ -206,15 +215,18 @@ class MainActivity : AppCompatActivity() {
         card.addView(sectionTitle("功能", "按钮随状态变灰 / 可用"))
         val g1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(4), 0, 0) }
         val g2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(8), 0, 0) }
+        val g3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(8), 0, 0) }
         btnSvcToggle = actionButton("启动服务", primary = true)
         btnReboot = actionButton("重启设备", danger = true)
+        btnShutdown = actionButton("关机设备", danger = true)
         btnDdns = actionButton("更新 DDNS")
         btnRoot = actionButton("检测 Root")
         g1.addView(btnSvcToggle, rowLp(0, true))
         g1.addView(btnReboot, rowLp(dpi(8), true))
         g2.addView(btnDdns, rowLp(0, true))
         g2.addView(btnRoot, rowLp(dpi(8), true))
-        card.addView(g1); card.addView(g2)
+        g3.addView(btnShutdown, rowLp(0, true))
+        card.addView(g1); card.addView(g2); card.addView(g3)
 
         btnSvcToggle.setOnClickListener {
             if (MainService.running) {
@@ -227,6 +239,7 @@ class MainActivity : AppCompatActivity() {
             handler.postDelayed({ render() }, 800)
         }
         btnReboot.setOnClickListener { askReboot() }
+        btnShutdown.setOnClickListener { askShutdown() }
         btnDdns.setOnClickListener { runDdns() }
         btnRoot.setOnClickListener { checkRoot() }
 
@@ -246,88 +259,102 @@ class MainActivity : AppCompatActivity() {
         card.addView(swIdleOff)
 
         card.addView(TextView(this).apply {
-            text = "启停合一：按当前状态显示「启动服务」或「停止服务」。重启需 Root，弹出 5 秒倒计时，期间可取消。" +
-                "空闲熄屏等同按电源键，用于避免重启后解锁打开本 App 时屏幕一直不熄灭；正在输入配置或弹窗倒计时时不触发。"
+            text = "启停合一：按当前状态显示「启动服务」或「停止服务」。重启/关机均需 Root，弹出 5 秒倒计时，期间可取消；" +
+                "关机后需手动开机。空闲熄屏等同按电源键，用于避免重启后解锁打开本 App 时屏幕一直不熄灭；" +
+                "正在输入配置或弹窗倒计时时不触发。"
             textSize = 11f; setTextColor(C_TX2); setPadding(0, dpi(8), 0, 0)
         })
         box.addView(card)
     }
 
-    // ================= 重启（5 秒倒计时确认） =================
+    // ================= 重启 / 关机（5 秒倒计时确认，共用一套状态） =================
 
-    private fun askReboot() {
-        if (rebootDialog != null) return
-        rebootLeft = 5
+    private fun powerVerb(): String = if (powerShutdown) "关机" else "重启"
+
+    private fun powerImpact(): String = if (powerShutdown)
+        "关机会中断当前连接，需手动开机后由开机脚本恢复服务。"
+    else
+        "重启会中断当前连接，服务随开机自启恢复，期间网页与中转均不可用。"
+
+    private fun askPower(shutdown: Boolean) {
+        if (powerDialog != null || powerBusy) return
+        powerShutdown = shutdown
+        powerLeft = 5
+        val verb = powerVerb()
         val d = AlertDialog.Builder(this)
-            .setTitle("重启设备")
-            .setMessage("设备将在 5 秒后自动重启。\n\n重启会中断当前连接，服务随开机自启恢复，期间网页与中转均不可用。")
-            .setPositiveButton("立即重启") { _, _ -> confirmReboot() }
-            .setNegativeButton("取消") { _, _ -> cancelReboot() }
+            .setTitle("${verb}设备")
+            .setMessage("设备将在 5 秒后自动${verb}。\n\n${powerImpact()}")
+            .setPositiveButton("立即${verb}") { _, _ -> confirmPower() }
+            .setNegativeButton("取消") { _, _ -> cancelPower() }
             .setCancelable(true)
             .create()
         d.setOnDismissListener {
-            dialogHandler.removeCallbacks(rebootTick)
-            rebootDialog = null
+            dialogHandler.removeCallbacks(powerTick)
+            powerDialog = null
             IdleScreenOff.setBlocked(false)
             render()
         }
-        rebootDialog = d
+        powerDialog = d
         IdleScreenOff.setBlocked(true)
         d.show()
-        dialogHandler.postDelayed(rebootTick, 1000)
+        dialogHandler.postDelayed(powerTick, 1000)
         render()
     }
 
-    private val rebootTick = object : Runnable {
+    private fun askReboot() = askPower(false)
+    private fun askShutdown() = askPower(true)
+
+    private val powerTick = object : Runnable {
         override fun run() {
-            val d = rebootDialog
-            if (d == null) return
-            rebootLeft--
-            if (rebootLeft <= 0) {
-                rebootDialog = null
+            val d = powerDialog ?: return
+            powerLeft--
+            if (powerLeft <= 0) {
+                powerDialog = null
                 dialogHandler.removeCallbacks(this)
                 try { d.dismiss() } catch (_: Exception) {}
-                doReboot()
+                doPower()
                 return
             }
-            d.setMessage("设备将在 $rebootLeft 秒后自动重启。\n\n重启会中断当前连接，服务随开机自启恢复，期间网页与中转均不可用。")
+            d.setMessage("设备将在 $powerLeft 秒后自动${powerVerb()}。\n\n${powerImpact()}")
             dialogHandler.postDelayed(this, 1000)
         }
     }
 
-    private fun confirmReboot() {
-        dialogHandler.removeCallbacks(rebootTick)
-        val d = rebootDialog
-        rebootDialog = null
+    private fun confirmPower() {
+        dialogHandler.removeCallbacks(powerTick)
+        val d = powerDialog
+        powerDialog = null
         try { d?.dismiss() } catch (_: Exception) {}
-        doReboot()
+        doPower()
     }
 
-    private fun cancelReboot() {
-        dialogHandler.removeCallbacks(rebootTick)
-        val d = rebootDialog
-        rebootDialog = null
+    private fun cancelPower() {
+        dialogHandler.removeCallbacks(powerTick)
+        val d = powerDialog
+        powerDialog = null
         try { d?.dismiss() } catch (_: Exception) {}
-        Toast.makeText(this, "已取消重启", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "已取消${powerVerb()}", Toast.LENGTH_SHORT).show()
         render()
     }
 
-    private fun doReboot() {
-        if (rebootBusy) return
-        rebootBusy = true
-        Toast.makeText(this, "正在重启…", Toast.LENGTH_LONG).show()
-        Logger.i("MainActivity", "reboot requested from UI")
-        thread(name = "ui-reboot") {
+    private fun doPower() {
+        if (powerBusy) return
+        powerBusy = true
+        val shutdown = powerShutdown
+        val verb = powerVerb()
+        Toast.makeText(this, "正在${verb}…", Toast.LENGTH_LONG).show()
+        Logger.i(TAG, if (shutdown) "shutdown requested from UI" else "reboot requested from UI")
+        thread(name = if (shutdown) "ui-shutdown" else "ui-reboot") {
             val r = try {
-                StatusModule.rebootDevice()
+                if (shutdown) StatusModule.shutdownDevice() else StatusModule.rebootDevice()
             } catch (e: Exception) {
-                org.json.JSONObject().put("ok", false).put("error", e.message ?: e.toString())
+                JSONObject().put("ok", false).put("error", e.message ?: e.toString())
             }
-            val ok = r.optBoolean("ok", false)
-            if (!ok) {
+            if (!r.optBoolean("ok", false)) {
                 runOnUiThread {
-                    rebootBusy = false
-                    Toast.makeText(this, "重启失败：" + r.optString("error", "未知原因"), Toast.LENGTH_LONG).show()
+                    powerBusy = false
+                    Toast.makeText(this@MainActivity,
+                        "${verb}失败：" + r.optString("error", "未知原因"), Toast.LENGTH_LONG).show()
                     render()
                 }
             }
@@ -604,7 +631,27 @@ class MainActivity : AppCompatActivity() {
             })
         }
 
-        // 9) 日志
+        // 9) 无障碍服务：点标题展开列表，点选即启动（追加写入，不影响其它已开启服务）
+        addGroup(box, "无障碍服务",
+            summary = { if (a11yEnabledCount < 0) "点击展开，选择应用即启动" else "已开启 $a11yEnabledCount 项 · 点击展开" },
+            keys = emptyList(),
+            note = "列出已安装且声明无障碍服务的应用；点选即开启。Android 13+ 受限设置会自动放行后重试，写入后回读校验。",
+            showApply = false,
+            onExpand = { loadA11yList() }
+        ) { body ->
+            a11yListBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            a11yStatus = TextView(this).apply {
+                text = "未查询"; textSize = 11f; setTextColor(C_TX2); setPadding(0, dpi(6), 0, 0)
+            }
+            val b = actionButton("刷新列表")
+            b.setOnClickListener { loadA11yList() }
+            body.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(8) })
+            body.addView(a11yStatus)
+            body.addView(a11yListBox)
+        }
+
+        // 10) 日志
         addGroup(box, "日志",
             summary = { (if (Config.logEnabled) "落盘开" else "落盘关") + " · " + Config.logFile },
             keys = listOf("logEnabled", "logFile")
@@ -622,6 +669,83 @@ class MainActivity : AppCompatActivity() {
 
     private val restartKeys = setOf("httpPort", "relayUrl", "relayEnabled", "tlsEnabled", "tlsMode", "token")
 
+    /** 展开「无障碍服务」分组时加载列表：直接调用同进程模块，不走网络 */
+    private fun loadA11yList() {
+        if (!::a11yListBox.isInitialized || !::a11yStatus.isInitialized) return
+        a11yStatus.setTextColor(C_TX2)
+        a11yStatus.text = "查询中…"
+        val ctx = this@MainActivity
+        thread(name = "ui-a11y-list") {
+            val r = try {
+                AccessibilityModule.list(ctx)
+            } catch (e: Exception) {
+                JSONObject().put("error", e.message ?: e.toString())
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val arr = r.optJSONArray("services")
+                val en = r.optJSONArray("enabled")?.length() ?: 0
+                a11yEnabledCount = en
+                groupSummaries.forEach { it.invoke() }
+                a11yListBox.removeAllViews()
+                if (arr == null || arr.length() == 0) {
+                    a11yStatus.text = r.optString("error", "未发现支持无障碍的应用")
+                    a11yStatus.setTextColor(C_AMBER)
+                    return@runOnUiThread
+                }
+                a11yStatus.text = "共 ${arr.length()} 个 · 已开启 $en 个 · 点选即启动"
+                a11yStatus.setTextColor(C_GREEN)
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i) ?: continue
+                    val label = s.optString("label").ifEmpty { s.optString("pkg") }
+                    val svc = s.optString("serviceLabel")
+                    val comp = s.optString("component")
+                    val enabled = s.optBoolean("enabled", false)
+                    val b = Button(ctx).apply {
+                        text = (if (enabled) "✓ 已开启 · " else "启动 · ") + label +
+                            (if (svc.isNotEmpty()) " / $svc" else "") + "\n" + comp
+                        textSize = 11f
+                        isAllCaps = false
+                        setTextColor(if (enabled) C_GREEN else C_TX)
+                        background = rounded(if (enabled) C_FILL else 0xFFFFFFFF.toInt(), C_BORD, 8)
+                        minHeight = 0; minimumHeight = 0
+                        setPadding(dpi(10), dpi(8), dpi(10), dpi(8))
+                        gravity = android.view.Gravity.START
+                    }
+                    b.setOnClickListener { startA11y(comp, label) }
+                    a11yListBox.addView(b, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(6) })
+                }
+            }
+        }
+    }
+
+    /** 点选列表项：后台执行 settings 写入 + 回读校验，完成后刷新列表 */
+    private fun startA11y(comp: String, label: String) {
+        if (comp.isBlank()) return
+        a11yStatus.setTextColor(C_TX2)
+        a11yStatus.text = "正在启动 $label …"
+        val ctx = this@MainActivity
+        thread(name = "ui-a11y-set") {
+            val r = try {
+                AccessibilityModule.set(ctx, JSONObject().put("component", comp).put("on", true))
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("error", e.message ?: e.toString())
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val ok = r.optBoolean("ok", false)
+                val msg = if (ok) "已启动 $label ✓" else "启动失败：" +
+                    r.optString("hint", "").ifEmpty { r.optString("error", "未知原因") }
+                a11yStatus.text = msg
+                a11yStatus.setTextColor(if (ok) C_GREEN else C_RED)
+                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                loadA11yList()
+            }
+        }
+    }
+
     /**
      * 生成一个可折叠配置分组卡片。
      * @param keys 该组「应用」时写回的配置键
@@ -632,6 +756,8 @@ class MainActivity : AppCompatActivity() {
         summary: () -> String,
         keys: List<String>,
         note: String? = null,
+        showApply: Boolean = true,
+        onExpand: (() -> Unit)? = null,
         build: (LinearLayout) -> Unit
     ) {
         val card = card()
@@ -650,50 +776,53 @@ class MainActivity : AppCompatActivity() {
             text = note; textSize = 11f; setTextColor(C_TX2); setPadding(0, dpi(8), 0, 0)
         })
 
-        val footer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(0, dpi(10), 0, 0) }
-        val tvState = TextView(this).apply { textSize = 11f; setTextColor(C_TX2) }
-        val btnApply = actionButton("应用", primary = true)
-        footer.addView(btnApply, LinearLayout.LayoutParams(dpi(88), LinearLayout.LayoutParams.WRAP_CONTENT))
-        footer.addView(tvState, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT).apply { weight = 1f; leftMargin = dpi(10) })
-        body.addView(footer)
+        if (showApply) {
+            val footer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(0, dpi(10), 0, 0) }
+            val tvState = TextView(this).apply { textSize = 11f; setTextColor(C_TX2) }
+            val btnApply = actionButton("应用", primary = true)
+            footer.addView(btnApply, LinearLayout.LayoutParams(dpi(88), LinearLayout.LayoutParams.WRAP_CONTENT))
+            footer.addView(tvState, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT).apply { weight = 1f; leftMargin = dpi(10) })
+            body.addView(footer)
+
+            btnApply.setOnClickListener {
+                val applied = mutableListOf<String>()
+                val changed = mutableListOf<String>()
+                val failed = mutableListOf<String>()
+                val snapshot = Config.dump()
+                for (k in keys) {
+                    val v = readBinding(k)
+                    if (v == null) { failed.add(k); continue }
+                    if (k == "token" && v.toString().isBlank()) { failed.add(k); continue }
+                    val before = snapshot.opt(k)?.toString()
+                    if (Config.setJson(k, v)) {
+                        applied.add(k)
+                        if (before != currentValue(k)?.toString()) changed.add(k)
+                    } else failed.add(k)
+                }
+                // PIN 同步开机脚本
+                if (applied.contains("unlockPin")) {
+                    thread(name = "ui-pin") { PinBoot.sync(Config.unlockPin) }
+                }
+                reloadBindings()
+                groupSummaries.forEach { it.invoke() }
+                tvSum.text = summary()
+                tvState.text = when {
+                    failed.isNotEmpty() -> "部分失败：${failed.joinToString("、")}"
+                    changed.isEmpty() -> "无改动"
+                    changed.any { it in restartKeys } -> "已保存，重启服务生效"
+                    else -> "已保存"
+                }
+                tvState.setTextColor(if (failed.isNotEmpty()) C_RED else C_GREEN)
+                Toast.makeText(this, tvState.text, Toast.LENGTH_SHORT).show()
+                render()
+            }
+        }
 
         head.setOnClickListener {
             val open = body.visibility != View.VISIBLE
             body.visibility = if (open) View.VISIBLE else View.GONE
             tvChev.text = if (open) "  ▾" else "  ›"
-        }
-
-        btnApply.setOnClickListener {
-            val applied = mutableListOf<String>()
-            val changed = mutableListOf<String>()
-            val failed = mutableListOf<String>()
-            val snapshot = Config.dump()
-            for (k in keys) {
-                val v = readBinding(k)
-                if (v == null) { failed.add(k); continue }
-                if (k == "token" && v.toString().isBlank()) { failed.add(k); continue }
-                val before = snapshot.opt(k)?.toString()
-                if (Config.setJson(k, v)) {
-                    applied.add(k)
-                    if (before != currentValue(k)?.toString()) changed.add(k)
-                } else failed.add(k)
-            }
-            // PIN 同步开机脚本
-            if (applied.contains("unlockPin")) {
-                thread(name = "ui-pin") { PinBoot.sync(Config.unlockPin) }
-            }
-            reloadBindings()
-            groupSummaries.forEach { it.invoke() }
-            tvSum.text = summary()
-            tvState.text = when {
-                failed.isNotEmpty() -> "部分失败：${failed.joinToString("、")}"
-                changed.isEmpty() -> "无改动"
-                changed.any { it in restartKeys } -> "已保存，重启服务生效"
-                else -> "已保存"
-            }
-            tvState.setTextColor(if (failed.isNotEmpty()) C_RED else C_GREEN)
-            Toast.makeText(this, tvState.text, Toast.LENGTH_SHORT).show()
-            render()
+            if (open) onExpand?.invoke()
         }
 
         card.addView(head)
@@ -763,6 +892,17 @@ class MainActivity : AppCompatActivity() {
             isFocusableInTouchMode = false
         }
         logScroll.addView(logView)
+        // 日志框嵌在首页 ScrollView 内：手指在日志区滑动时禁止外层拦截事件，
+        // 否则外层 ScrollView 会抢走 MOVE 事件，日志框无法上下滚动
+        logScroll.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
         card.addView(logScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpi(180)))
         btnPause.setOnClickListener {
             logPaused = !logPaused
@@ -856,12 +996,19 @@ class MainActivity : AppCompatActivity() {
             btnSvcToggle.text = "启动服务"
             styleActionButton(btnSvcToggle, danger = false, primary = true)
         }
-        setEnabled(btnSvcToggle, rebootDialog == null && !rebootBusy)
-        setEnabled(btnReboot, Capabilities.root() && rebootDialog == null && !rebootBusy)
+        val inPower = powerDialog != null
+        setEnabled(btnSvcToggle, !inPower && !powerBusy)
+        setEnabled(btnReboot, Capabilities.root() && !inPower && !powerBusy)
+        setEnabled(btnShutdown, Capabilities.root() && !inPower && !powerBusy)
         btnReboot.text = when {
-            rebootBusy -> "重启中…"
-            rebootDialog != null -> "重启 ${rebootLeft}s…"
+            powerBusy && !powerShutdown -> "重启中…"
+            inPower && !powerShutdown -> "重启 ${powerLeft}s…"
             else -> "重启设备"
+        }
+        btnShutdown.text = when {
+            powerBusy && powerShutdown -> "关机中…"
+            inPower && powerShutdown -> "关机 ${powerLeft}s…"
+            else -> "关机设备"
         }
         setEnabled(btnDdns, running && Config.ddnsHost.isNotEmpty() && !ddnsBusy)
         setEnabled(btnRoot, rootState != 1)
@@ -1159,8 +1306,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         dialogHandler.removeCallbacksAndMessages(null)
-        try { rebootDialog?.dismiss() } catch (_: Exception) {}
-        rebootDialog = null
+        try { powerDialog?.dismiss() } catch (_: Exception) {}
+        powerDialog = null
         super.onDestroy()
     }
 

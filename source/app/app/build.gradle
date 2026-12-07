@@ -13,8 +13,8 @@ android {
         // 23 = Android 6.0（乐视 1 Pro）；S20 侧语义不变
         minSdk 23
         targetSdk 33
-        versionCode 21
-        versionName "1.3.2"
+        versionCode 22
+        versionName "1.3.3"
     }
 
     lint {
